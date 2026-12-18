@@ -10,6 +10,7 @@ class Replay:
     def __init__(self,model=None):
         self.model=model if model is not None else Engine()
         self.prefix='' if self.model.version==Engine.version else 'ensemble-'
+        if self.model.version.startswith('ms-decision-'): self.prefix='decision-'
         self.seen=set()
         self.count=Counter()
         self.positions={}
@@ -76,7 +77,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url=self.path.split('?')[0]
         if url=='/':
-            content=(ROOT/('Stack.html' if self.server.replay.prefix else 'MarketScreener.html')).read_bytes()
+            page={'decision-':'Decision.html','ensemble-':'Stack.html','':'MarketScreener.html'}
+            content=(ROOT/page[self.server.replay.prefix]).read_bytes()
             mime='text/html; charset=utf-8'
         elif url=='/live':
             if time.monotonic() >= self.server.next_check:
@@ -118,7 +120,9 @@ class Handler(BaseHTTPRequestHandler):
 if __name__=='__main__':
     import sys
     DATA.mkdir(exist_ok=True)
-    if '--stack' in sys.argv:
+    if '--decision' in sys.argv:
+        from ms_decision import Decision as Profile
+    elif '--stack' in sys.argv:
         from ms_stack import Stack as Profile
     else:
         Profile=Engine
@@ -126,9 +130,8 @@ if __name__=='__main__':
     status=replay.update()
     print({k:v for k,v in status.items() if k!='latest'},flush=True)
     if '--serve' in sys.argv:
-        server=HTTPServer(('127.0.0.1',8768 if '--stack' in sys.argv else 8767),Handler)
+        server=HTTPServer(('127.0.0.1',8769 if '--decision' in sys.argv else 8768 if '--stack' in sys.argv else 8767),Handler)
         server.next_check=0
         server.replay=replay
         server.mock=Profile()
         server.serve_forever()
-

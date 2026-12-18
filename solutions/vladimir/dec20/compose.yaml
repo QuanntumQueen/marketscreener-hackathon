@@ -1,0 +1,25 @@
+name: marketscreener-local
+services:
+  inference:
+    image: ${MS_IMAGE:-local/marketscreener:1.0}
+    build: .
+    ports:
+      - "127.0.0.1:${MS_HOST_PORT:-8770}:8080"
+    environment:
+      MS_RELEASE: ${MS_RELEASE:-2026.12.18}
+      MS_PROFILE: ${MS_PROFILE:-decision}
+    volumes:
+      - type: bind
+        source: ${MS_MODEL_DIR:-./artifacts}
+        target: /models
+        read_only: true
+      - state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    init: true
+volumes:
+  state:

@@ -1,3 +1,4 @@
 private_live/
 artifacts/
 .venv/
+!.env.example

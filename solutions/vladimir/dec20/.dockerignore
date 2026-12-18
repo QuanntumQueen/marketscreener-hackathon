@@ -1,0 +1,11 @@
+**
+!Dockerfile
+!requirements-cpu.txt
+!ms_*.py
+!test_*.py
+!examples.json
+!Decision.html
+!Stack.html
+!direction.py
+!serve_direction.py
+!rd_audit.py

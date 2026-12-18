@@ -1,0 +1,35 @@
+name: MarketScreener CPU
+on:
+  push:
+    paths:
+      - "solutions/vladimir/dec20/**"
+      - ".github/workflows/marketscreener.yml"
+  pull_request:
+    paths:
+      - "solutions/vladimir/dec20/**"
+      - ".github/workflows/marketscreener.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: solutions/vladimir/dec20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m compileall -q .
+      - run: docker compose config --quiet
+      - run: docker build -t marketscreener-ci .
+      - run: docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m marketscreener-ci python -m unittest test_ops.Aggregation -v
+      - name: Check health without weights
+        run: |
+          set -eu
+          docker run -d --name smoke -p 127.0.0.1:19090:8080 marketscreener-ci
+          trap 'docker rm -f smoke' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:19090/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:19090/ready)" = 503

@@ -1,0 +1,23 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MarketScreener · Решение</title>
+<style>body{margin:0;background:#102634;color:#ecf2f0;font:clamp(14px,1.4vw,25px) 'Segoe UI',sans-serif}main{max-width:68em;margin:4vh auto;padding:0 4vw}h1{font-size:2.5em;letter-spacing:-.04em;margin:.32em 0}b{color:#75e3c2}p{line-height:1.55}small{color:#a5c1c7}table{width:100%;border-collapse:collapse;text-align:left;margin:1.7em 0}td,th{padding:.65em .18em;border-bottom:1px solid #49626c}th{color:#75e3c2;font-weight:500}div{overflow:auto}footer{border-top:1px solid #49626c;margin-top:1.8em;padding-top:1em;font-size:.85em}a{color:#75e3c2}</style>
+<main><b>МИФИ &nbsp; / &nbsp; MARKETSCREENER &nbsp; / &nbsp; 1 МИН</b>
+<h1>Третья модель · Decision</h1>
+<p>Два ансамбля оценивают разворот и направление. Третья модель выбирает BUY, SELL или пропуск. Оба решения показаны для одного и того же окна.</p>
+<small id="stamp">Загрузка последних снимков…</small>
+<div><table><thead><tr><th>Тикер</th><th>Свеча UTC</th><th>Разворот</th><th>Состояние</th><th>Правило</th><th>Decision</th></tr></thead><tbody id="stream"></tbody></table></div>
+<p id="info"></p><footer>Последние принятые окна по инструментам. После 120 секунд от закрытия вход запрещён. Новые снимки запрашиваются при открытой вкладке. Реальные сделки не совершаются.</footer></main>
+<script>
+const utc=t=>new Date(t).toISOString().slice(11,19);
+async function update(){
+try{
+let d=await (await fetch('/live')).json();
+stamp.textContent=d.model+' · '+(d.asof?new Date(d.asof).toISOString().slice(0,19).replace('T',' ')+' UTC':'Нет снимков')+' · '+d.snapshots+' снимков · '+(d.counts.OK||0)+' прогнозов';
+stream.replaceChildren();
+for(let x of d.latest.sort((a,b)=>b.receivedAt-a.receivedAt).slice(0,10)){
+let r=stream.insertRow();
+for(let v of [x.symbol,utc(x.windowEndTimestamp),x.predicted_turn_event,x.predicted_turn_state,x.ruleSide===1?'BUY':x.ruleSide===-1?'SELL':'—',Date.now()-x.windowCloseTimestamp>120000?'Архив':x.signal||'—'])r.insertCell().textContent=v}
+info.textContent='Повторы '+(d.counts.DUPLICATE||0)+' · Изменения RD '+d.revisedRD+' · Закрытые виртуальные сделки '+d.deals.length+' · Ошибки сети '+(d.counts.FETCH_ERROR||0)
+}catch{stamp.textContent='Нет связи с локальным сервисом.'}
+setTimeout(update,10000)}
+update()
+</script></html>
