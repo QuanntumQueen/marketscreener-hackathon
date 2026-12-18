@@ -1,5 +1,7 @@
 # MarketScreener Hackathon
 
+**[Интерактивное демо MarketScreener](solutions/vladimir/dec20/MarketScreener.html)** · Нажмите Download raw file и откройте скачанный HTML в браузере. Работает без сети и установки. [Как пользоваться](solutions/vladimir/dec20/#demo).
+
 Командный репозиторий для самостоятельных прототипов определения направления рынка на минутных данных.
 
 | Участник | Папка |

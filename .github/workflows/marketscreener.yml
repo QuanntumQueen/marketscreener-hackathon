@@ -23,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python -m compileall -q .
+      - run: python -m unittest test_dashboard -v
       - run: docker compose config --quiet
       - run: docker build -t marketscreener-ci .
       - run: docker run --rm --network none --read-only --tmpfs /tmp:rw,size=256m marketscreener-ci python -m unittest test_ops.Aggregation -v
