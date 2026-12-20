@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MarketScreener · Обзор инструментов</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17283f;font:15px/1.45 'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+header{background:#121f38;color:white}header>div,main{max-width:1260px;width:94%;margin:auto}
+header>div,.row,nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header>div{padding:18px 0;justify-content:space-between}header b{font-size:20px}a{color:#1454a4;text-underline-offset:3px}nav a{color:white}
+h1{font-size:clamp(26px,4vw,36px);letter-spacing:-.7px;line-height:1.2;margin:0}main{padding:28px 0 42px}.title{justify-content:space-between}
+input,select,button{font:inherit;color:inherit;padding:9px 12px;border:1px solid #c5d0df;border-radius:9px;background:white;max-width:100%}
+button,select{cursor:pointer}button{background:#163b6a;color:white;border:1px solid #163b6a}button:disabled{opacity:.55}
+input{width:205px}label{display:flex;align-items:center;gap:8px}input[type=checkbox]{width:auto;accent-color:#154c87}
+#summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+#summary>div{padding:15px 20px;background:white;border-radius:12px;border:1px solid #dfe6ef;color:#536379}
+#summary strong{display:block;color:#152f50;font-size:28px;font-weight:650}#summary>div:first-child{background:#e5efff}
+#state,small,.explain{color:#51647b}#state{min-height:22px;margin-top:12px}#state.alert{color:#993910}
+article{border:1px solid #dce5ef;background:white;border-radius:15px;overflow:hidden}
+.tools{padding:16px;gap:10px}#total{margin-left:auto}
+table{width:100%;border-collapse:collapse;text-align:right}td,th{padding:12px 11px;border-top:1px solid #e6ecf2;white-space:nowrap}th{font-size:13px;font-weight:600;background:#f7f9fc;color:#52637c}
+td:first-child,th:first-child{text-align:left;padding-left:17px}td:last-child,th:last-child{padding-right:17px}
+tbody tr:hover{background:#f6faff}td a{font-weight:650}td svg{display:block;margin-left:auto}
+.up{color:#007353}.down{color:#b33945}.muted{color:#64758b}.late{color:#9e5310}
+.badge{padding:4px 9px;border-radius:8px;background:#eef2f7;font-size:14px;font-weight:600}
+.badge.up{background:#e2f5ee}.badge.down{background:#ffedef}.badge.late{background:#fff0d9}
+#empty{padding:20px;text-align:center}.explain{max-width:92ch;font-size:14px}.scroll{overflow:auto}
+#history summary{color:#154c87}#historyHint{max-width:96ch;color:#51647b}#history article{max-height:420px}#history th{position:sticky;top:0}#historyStatus{font-weight:600}
+summary{cursor:pointer;font-weight:600}details{margin-top:20px}
+@media(max-width:930px){#summary{grid-template-columns:1fr 1fr}.row{gap:9px}
+table,tbody{display:block}thead{display:none}tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 14px;padding:12px 16px;border-top:1px solid #dfe6ef}
+td,td:first-child,td:last-child{display:flex;align-items:center;justify-content:space-between;gap:3px;padding:0;border:0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+td:before{content:attr(data-caption);font-size:12px;color:#627187}td:first-child{font-size:18px}td:first-child:before,td.chart:before{display:none}
+td.chart{justify-content:end}td.chart svg{max-width:100%}td:first-child{order:-2}td.chart{order:-1}
+#summary>div{padding:11px 13px}#summary strong{font-size:23px}
+.tools>*{flex:1 1 155px}#total{flex:0 1 auto}.tools label{flex-wrap:wrap}.tools select,.tools input[type=search]{width:100%}}
+@media(max-width:520px){header>div{gap:5px}main{padding-top:18px}#summary{gap:6px}#summary>div{font-size:13px}
+td{flex-direction:column;align-items:start}td:first-child,td.chart{justify-content:center}#summary strong{font-size:22px}}
+</style></head>
+<body><header><div><b>MarketScreener</b><nav><a href="/">График</a><a href="/validation">Проверка моделей</a></nav></div></header>
+<main><div class="row title"><h1>Минутный скринер</h1><div class="row">
+<select id="source" aria-label="Источник"><option value="live">Прямой эфир</option><option value="record">Запись API</option><option value="demo">Демо</option></select>
+<button id="refresh">Обновить</button></div></div>
+<div id="state" role="status">Запрашиваем данные…</div>
+<div id="summary"><div><strong id="symbols">—</strong>Инструментов</div><div><strong id="current">—</strong><span id="currentLabel">Свежих окон</span></div><div><strong id="events">—</strong>Разворотов</div><div><strong id="conflicts">—</strong>Различий V1 и V2</div></div>
+<article><div class="row tools">
+<input id="search" type="search" aria-label="Поиск по инструменту" placeholder="Поиск по тикеру">
+<select id="mode" aria-label="Модель разворота">
+<option value="v2">Разворот · V2</option><option value="turn">Разворот · V1</option>
+<option value="union">Объединение</option><option value="agree">Только согласие</option></select>
+<select id="filter" aria-label="Фильтр"><option value="all">Все инструменты</option><option value="event">Есть разворот</option><option value="different">V1 и V2 расходятся</option><option value="action">Есть действие</option></select>
+<label><input id="fresh" type="checkbox">Только свежие</label><small id="total"></small>
+</div>
+<div class="scroll"><table><thead><tr><th>Тикер</th><th>Цена</th><th>32 свечи</th><th>Изм.</th><th>Разворот</th><th>Тренд V1</th><th>Decision</th><th>Закрытие, МСК</th><th>Возраст</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden></p></article>
+<details id="history"><summary>Журнал разворотов за 30 минут <span id="historyCount"></span></summary>
+<p id="historyHint">Для выбранной модели и тикера показаны изменения цены относительно закрытия в момент прогноза. Условие выполнено, если все три следующие цены строго выше для разворота вверх или ниже для разворота вниз. Это только одно из условий разметки. Амплитуда и интервал между событиями здесь не проверяются.</p>
+<p id="historyStatus" role="status"></p>
+<article class="scroll"><table aria-label="Последующие закрытия" aria-describedby="historyHint"><thead><tr><th>Тикер</th><th>Закрытие, МСК</th><th>Разворот</th><th>+1 мин</th><th>+2 мин</th><th>+3 мин</th><th>Три закрытия</th></tr></thead><tbody id="historyRows"></tbody></table></article>
+</details>
+<details class="explain" open><summary>Как читать скринер</summary>
+<p>Тикер открывает график. Линия и процент показывают последние 32 последовательные цены закрытия и изменение между первой и последней. Пропуски не заполняются. Для модели нужны 64 минуты.</p>
+<p>Выбор модели меняет столбец разворота, счётчик событий и журнал. В журнале действуют выбор модели и поиск по тикеру. Фильтры текущих окон к нему не применяются. По умолчанию показана V2. Объединение принимает хотя бы один голос и отменяет конфликт знаков. Согласие требует двух одинаковых ответов. При нулевом объёме последней свечи разворот скрыт.</p>
+<p>Decision использует V1. Действия учебные. Окно старше 120 секунд помечается как устаревшее и исключается из текущих счётчиков событий. Запись и демо доступны для изучения истории. Реальные заявки не отправляются.</p></details>
+</main><script src="/screener.js"></script></body></html>

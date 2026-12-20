@@ -2,3 +2,7 @@ private_live/
 artifacts/
 .venv/
 !.env.example
+!quality_*.csv
+!archive_*.csv
+!labels29_*.csv
+!compare_dec.csv

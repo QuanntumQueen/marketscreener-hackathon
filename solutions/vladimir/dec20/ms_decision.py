@@ -37,10 +37,10 @@ class Decision(Stack):
             raise ValueError('INCOMPATIBLE_MODEL')
         super().__init__(stack)
 
-    def predict(self,env,item,now):
+    def predict(self,env,item,now,precomputed=None):
         symbol=item.get('symbol') if isinstance(item,dict) else None
         previous=self.last.get(symbol) if isinstance(symbol,str) else None
-        base=super().predict(env,item,now)
+        base=super().predict(env,item,now,precomputed)
         if base['status']!='OK': return base
         s,t=base['symbol'],base['windowEndTimestamp']
         p=np.array([[base['event_probabilities'][k] for k in EVENT]])

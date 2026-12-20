@@ -1,6 +1,7 @@
 """Минутные модели и локальный получатель v1."""
 import hashlib
 import time
+from datetime import datetime
 import joblib
 import numpy as np
 from threadpoolctl import threadpool_limits
@@ -13,6 +14,76 @@ VERSION = 'ms-hgb97-107-v1'
 EVENT = ['TURN_DOWN','NO_TURN','TURN_UP']
 STATE = ['SELL_HOLD','NEUTRAL','BUY_HOLD']
 
+def valid_symbol(symbol):
+    """Один и тот же ключ для JSON, UTF-8 и SQLite."""
+    return (isinstance(symbol, str) and 0 < len(symbol) <= 64
+            and symbol == symbol.strip() and symbol.isprintable())
+
+def liquid_windows(windows):
+    """Та же граница, что при обучении. Поддерживает [L,6] и [N,L,6]."""
+    volume = np.asarray(windows)[..., 5]
+    return np.count_nonzero(volume == 0, axis=-1) <= volume.shape[-1] // 2
+
+def valid_probabilities(scores):
+    """Проверка результата одного классификатора до фиксации прогноза."""
+    p = np.asarray(scores)
+    return (p.shape == (1, 3) and p.dtype.kind in 'iuf' and np.isfinite(p).all()
+            and (p >= 0).all() and (p <= 1).all()
+            and np.isclose(p.sum(), 1, atol=1e-6, rtol=0))
+
+def valid_provenance(env, item, now):
+    """Проверяем время доступности каждой строки, если источник передал его."""
+    if 'rdProvenance' not in item:
+        return True
+    points = item['rdProvenance']
+    if not isinstance(points, list) or len(points) != 64:
+        return False
+    generated = env.get('generatedAt')
+    if isinstance(generated, str):
+        try:
+            dt = datetime.fromisoformat(generated)
+            if dt.tzinfo is None:
+                return False
+            generated = round(dt.timestamp()*1000)
+        except (ValueError, OverflowError, OSError):
+            return False
+    if type(generated) is not int:
+        return False
+    # Часы источника и клиента могут расходиться. Данные должны быть
+    # доступны и к формированию пакета, и к его приёму на нашей стороне.
+    deadline = min(generated, now)
+    for j, point in enumerate(points):
+        if (not isinstance(point, dict) or point.get('observationMode') != 'observed'
+                or point.get('rdVersion') != 'rd-minute-close-v1'):
+            return False
+        closed = item['windowStartTimestamp'] + (j+1)*MIN
+        available = point.get('availableAt')
+        ready = point.get('featureWindowReadyAt')
+        received, computed = point.get('receivedAt'), point.get('computedAt')
+        if type(available) is not int or not closed <= available <= deadline:
+            return False
+        if ready is not None and (type(ready) is not int or not closed <= ready <= deadline):
+            return False
+        if any(t is not None and (type(t) is not int or not 0 < t <= available)
+               for t in (received, computed)):
+            return False
+        if received is not None and computed is not None and received > computed:
+            return False
+        source = point.get('featureSource')
+        if source is not None and (not isinstance(source, str) or not source.strip()):
+            return False
+    return True
+
+def rd_timing(points, closed):
+    """Задержки в миллисекундах, без восстановления отсутствующих измерений."""
+    last = points[-1]
+    received, computed = last.get('receivedAt'), last.get('computedAt')
+    return dict(availableAt=last['availableAt'],
+                availabilityDelayMs=last['availableAt']-closed,
+                featureWindowReadyAt=last.get('featureWindowReadyAt'),
+                computeDelayMs=(computed-received if received is not None
+                                and computed is not None else None))
+
 def check(env, item, now):
     if not isinstance(env,dict) or not isinstance(item,dict) or (
         env.get('contractVersion'),env.get('timeframe'),env.get('lookbackSteps'),
@@ -21,7 +92,7 @@ def check(env, item, now):
     if item.get('state') != 'READY':
         return 'WARMUP' if item.get('state')=='WARMUP' else 'NOT_READY'
     s,t = item.get('symbol'),item.get('windowEndTimestamp')
-    if not isinstance(s,str) or not s.strip() or type(t)!=int or t%MIN:
+    if not valid_symbol(s) or type(t)!=int or t%MIN:
         return 'INVALID_KEY'
     if (item.get('pointsCollected')!=64 or item.get('expectedPoints')!=64 or
         item.get('reason') is not None or item.get('windowStartTimestamp')!=t-63*MIN or
@@ -29,13 +100,18 @@ def check(env, item, now):
         return 'GAP'
     if now<t+MIN: return 'NOT_CLOSED'
     if now>t+15*MIN: return 'STALE'
+    if not valid_provenance(env, item, now): return 'INVALID_PROVENANCE'
     try:
-        w=np.asarray(item['features'])
+        raw=item['features']
+        w=np.asarray(raw)
         if w.shape!=(64,6) or w.dtype.kind not in 'iuf' or not valid(w).all():
+            return 'INVALID_FEATURES'
+        # В смешанном JSON-массиве NumPy неявно преобразует true и false в 1 и 0.
+        if any(isinstance(v, (bool, np.bool_)) for row in raw for v in row):
             return 'INVALID_FEATURES'
     except (KeyError,ValueError,TypeError,OverflowError):
         return 'INVALID_FEATURES'
-    if (w[:,5]==0).sum()>32: return 'LOW_LIQUIDITY'
+    if not liquid_windows(w): return 'LOW_LIQUIDITY'
 
 def choice(p,enter,prev=0,hold=None):
     if prev and p[prev+1]>=hold and p[prev+1]>=p[1-prev]: return prev
@@ -59,17 +135,19 @@ class Engine:
             return (self.e.predict_proba(np.column_stack([x,build_extra(windows)])),
                     self.d['model'].predict_proba(x))
 
-    def predict(self,env,item,now):
+    def predict(self,env,item,now,precomputed=None):
         error=check(env,item,now)
         if error: return dict(status=error)
         s,t=item['symbol'],item['windowEndTimestamp']
         last,prev=self.last.get(s,(-1,0))
         if t<=last: return dict(status='DUPLICATE' if t==last else 'OUT_OF_ORDER')
-        e,d=self.scores([item['features']],[t])
+        e,d=self.scores([item['features']],[t]) if precomputed is None else precomputed
+        if not valid_probabilities(e) or not valid_probabilities(d):
+            return dict(status='MODEL_ERROR')
         a=choice(e[0],self.event_threshold)
         b=choice(d[0],self.d['enter'],prev if t-last==MIN else 0,self.d['hold'])
         self.last[s]=(t,b)
-        return dict(status='OK',symbol=s,windowEndTimestamp=t,receivedAt=now,
+        result=dict(status='OK',symbol=s,windowEndTimestamp=t,receivedAt=now,
             ageSeconds=(now-t-MIN)/1000,model_version=self.version,feature_schema_version=self.schema,
             input_contract=CONTRACT,output_contract='ms-mock-v1',timeframe='1m',
             windowCloseTimestamp=t+MIN,createdAt=time.time_ns()//1000000,price=item['features'][-1][4],
@@ -77,4 +155,7 @@ class Engine:
             predicted_turn_event=EVENT[a+1],event_probabilities=dict(zip(EVENT,e[0])),
             predicted_turn_state=STATE[b+1],state_probabilities=dict(zip(STATE,d[0])),
             paperSide=a if a==b and now-t-MIN<=2*MIN and item['features'][-1][5]>0 else 0)
+        if 'rdProvenance' in item:
+            result['rdTiming']=rd_timing(item['rdProvenance'], t+MIN)
+        return result
 

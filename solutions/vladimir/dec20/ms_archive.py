@@ -5,7 +5,9 @@ DAY = '2026-12-17'
 folder = DATA/DAY
 
 if __name__ == '__main__':
-    for day in (['2026-12-'+str(i) for i in range(14,18)] if '--all' in sys.argv else [DAY]):
+    days=([f'2026-12-{i}' for i in (18,19)] if '--holdout' in sys.argv
+          else [f'2026-12-{i}' for i in range(14,18)] if '--all' in sys.argv else [DAY])
+    for day in days:
         dest=DATA/day
         dest.mkdir(parents=True,exist_ok=True)
         url=ARCHIVE+day+'/'
@@ -13,4 +15,9 @@ if __name__ == '__main__':
         print(day,len(files),flush=True)
         for name in files:
             if not (dest/name).exists():
-                (dest/name).write_bytes(fetch(url+name))
+                raw=fetch(url+name)
+                if b'timestamp' not in raw[:256]:
+                    raise ValueError(f'Некорректный архив {day}/{name}')
+                temp=(dest/name).with_suffix('.part')
+                temp.write_bytes(raw)
+                temp.replace(dest/name)

@@ -9,7 +9,10 @@ from ms_archive import folder, DAY, DATA
 def samples(day=DAY, variant=0):
     folder=DATA/day
     files=sorted(folder.glob('*.csv'))
-    assert len(files)=={'2026-12-14':65,'2026-12-15':67,'2026-12-16':66,'2026-12-17':53}[day]
+    expected={'2026-12-14':65,'2026-12-15':67,'2026-12-16':66,'2026-12-17':53,
+              '2026-12-18':112,'2026-12-19':193}
+    if day not in expected or len(files)!=expected[day]:
+        raise ValueError(f'Неполный архив {day}, файлов {len(files)} из {expected.get(day)}')
     count=segments=0
     rows=[]
     for path in files:

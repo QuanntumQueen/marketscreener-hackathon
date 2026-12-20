@@ -1,4 +1,4 @@
-﻿'use strict'
+'use strict'
 const offlineData=document.getElementById('sample')?JSON.parse(document.getElementById('sample').textContent):null
 if(offlineData){
  document.getElementById('source').hidden=true
@@ -14,16 +14,48 @@ const hour=t=>date(t).slice(-5), side=a=>a>0?'Покупка':'Продажа', 
 let D,B=[],pos=0,tf='1m',count=110,timer,tab=0,seq=0,file,hover=-1,from=0,edge=0,replay=false,dx=0,busy=false
 function notice(s=''){$('notice').hidden=!s;txt('notice',s)}
 function stop(){clearInterval(timer);timer=null;txt('play',pos===B.length-1?'▶ Повтор':'▶ Старт')}
+let waitingLive=false, nextLive=0
+function scheduleLive(received){
+ const now=Date.now(), earliest=Math.max(now+1000,Number(received||now)+31000)
+ // Снимки в первые секунды минуты могут быть пустыми. Дожидаемся формирования окна.
+ nextLive=earliest+((36000-earliest%60000+60000)%60000)
+ if(nextLive-now>68000)nextLive=earliest
+}
+function showFeed(feed){
+ const line=$('feedLine')
+ line.hidden=!feed
+ if(!feed)return
+ const c=feed.counts||{}, accepted=c.OK||0, thin=c.LOW_LIQUIDITY||0, duplicates=c.DUPLICATE||0
+ const other=feed.total-accepted-thin-duplicates
+ line.textContent='Приём '+date(feed.receivedAt,true)+' МСК · окон '+feed.total+' · прогнозов '+accepted+
+  ' · низкий объём '+thin+' · повторов '+duplicates+(other>0?' · прочих отклонений '+other:'')
+}
 async function load(src='',s='',interval='1m',auto=false){
  const id=++seq
+ if(!auto)waitingLive=false
  busy=true;stop();if(!auto)notice('Загружаем данные…')
  try{
  const r=offlineData?null:await fetch('/data?'+new URLSearchParams({src,s,tf:interval}),src==='csv'?{method:'POST',body:file}:{})
  const d=offlineData?offlineData[interval]:await r.json()
- if(id!==seq||auto&&(timer||pos!==B.length-1))return
+ if(id!==seq||auto&&!waitingLive&&(timer||pos!==B.length-1))return
+ if(d.code==='AWAITING_WINDOW'){
+   waitingLive=true
+   scheduleLive(d.feed?.receivedAt)
+   $('source').value='live'
+   showFeed(d.feed)
+   notice(d.error+(D?' На графике сохранены данные предыдущего источника.':''))
+   return
+ }
  if(d.error)throw Error(d.error)
- $('tip').hidden=true;D=d;B=d.bars;tf=interval;pos=B.length-1;edge=pos;replay=false;hover=-1;count=110
+ waitingLive=false
+ showFeed(d.feed)
+ if(d.src==='live')scheduleLive(d.feed?.receivedAt)
+ $('tip').hidden=true;D=d;B=d.bars;tf=interval;pos=B.length-1;edge=pos;replay=false;hover=-1
+ if(!auto)count=110
  $('source').value=d.src
+ $('basis').hidden=!d.rank
+ $('scoreLabel').hidden=!!d.rank
+ if(!d.rank)$('basis').value='score'
  for(const k of ['archive','record'])$('source').querySelector('[value='+k+']').disabled=!d[k]
  $('ticker').replaceChildren(...d.symbols.map(x=>new Option(x,x)));$('ticker').value=d.symbol
  $('range').max=pos;preparePeriod(auto)
@@ -37,17 +69,22 @@ async function load(src='',s='',interval='1m',auto=false){
  $('switch').onclick=()=>{$('modal').close();load(next,D.symbol,x)}
  }else load(D.src,D.symbol,x)
  };return b}))
- notice();stop();render()
- }catch(e){if(id===seq){notice(e.message+' '+(D?'На экране остались предыдущие данные.':''));if(D){$('source').value=D.src;$('ticker').value=D.symbol}}}
+ const feedMessage={EMPTY:'Сейчас API не вернул готовых окон.',NO_UPDATE:'Новых окон пока нет.'}[d.feedStatus]
+ notice(feedMessage?feedMessage+' На экране последние полученные данные.':'');stop();render()
+ }catch(e){if(id===seq){waitingLive=false;nextLive=Date.now()+60000;notice(e.message+' '+(D?'На экране остались предыдущие данные.':''));if(D){$('source').value=D.src;$('ticker').value=D.symbol}}}
  finally{if(seq===id)busy=false}
 }
 function dialog(title,html){$('info').innerHTML='<h2>'+title+'</h2>'+html;$('file').hidden=true;$('modal').showModal()}
-$('help').onclick=()=>dialog('Как читать экран','<p>Задайте период в блоке «Баланс». На старте 1 000 монет и 1 000 денег. Ползунок задаёт порог допуска к сделке. Доля определяет её размер. Кнопка «По графику» выбирает видимый диапазон. На старших интервалах сделки рассчитываются по меткам разворотов.</p><p><b>1. Выберите монету.</b> Каждая свеча показывает движение цены за интервал. Зелёная означает рост, красная — снижение. Тонкие линии показывают максимум и минимум. Столбики внизу — объём.</p><p><b>2. Нажмите на треугольник или запись журнала.</b> Справа появится объяснение на закрытии этой свечи. Синяя линия отмечает выбранную свечу. Масштаб меняют «+» и «−». «Сброс» возвращает исходный вид. Серая полоса отмечает пропуск данных.</p><p><b>3. Запустите повтор.</b> Свечи открываются по одной. В журнале сделок видны виртуальные входы и выходы до выбранного момента. «К концу» возвращает последний кадр.</p><p>'+(offlineData?'В демо используются синтетические свечи и заранее рассчитанные прогнозы.':'Эфир обновляется каждые 35 секунд на последнем кадре.')+' Все часы указаны по Москве. Реальные заявки не отправляются.</p>')
+$('help').onclick=()=>dialog('Как читать экран','<p>Задайте период в блоке «Баланс». На старте 1 000 монет и 1 000 денег. Ползунок задаёт порог допуска к сделке. Доля определяет её размер. Кнопка «По графику» выбирает видимый диапазон. На старших интервалах сделки рассчитываются по меткам разворотов.</p><p><b>1. Выберите монету.</b> Каждая свеча показывает движение цены за интервал. Зелёная означает рост, красная — снижение. Тонкие линии показывают максимум и минимум. Столбики внизу — объём.</p><p><b>2. Нажмите на треугольник или запись журнала.</b> Справа появится объяснение на закрытии этой свечи. Синяя линия отмечает выбранную свечу. Масштаб меняют «+» и «−». «Сброс» возвращает исходный вид. Серая полоса отмечает пропуск данных.</p><p><b>3. Запустите повтор.</b> Свечи открываются по одной. В журнале сделок видны виртуальные входы и выходы до выбранного момента. «К концу» возвращает последний кадр.</p><p>'+(offlineData?'В демо используются синтетические свечи и заранее рассчитанные прогнозы.':'Эфир обновляется на последнем кадре в активной вкладке примерно раз в минуту.')+' Все часы указаны по Москве. Реальные заявки не отправляются.</p>')
 $('upload').onclick=()=>{dialog('Загрузка CSV','<p>Один инструмент, одна строка на минуту. Разделитель — запятая, дроби через точку. Время открытия в миллисекундах Unix, без повторов.</p><code>timestamp,rd_value,open,high,low,close,volume</code><p>До 10 МБ и 100 000 строк. Для прогноза нужно 64 минуты подряд. Файл обрабатывается локально в памяти.</p>');$('file').hidden=false;$('file').value=''}
 $('file').onchange=e=>{if(e.target.files.length){file=e.target.files[0];$('modal').close();load('csv')}}
 $('source').onchange=e=>load(e.target.value,D?.symbol)
 $('ticker').onchange=e=>load(D.src,e.target.value,tf)
-function go(i){if(!D)return;pos=Math.max(0,Math.min(B.length-1,i));if(pos>edge||pos<from||pos===B.length-1)replay=false
+function go(i){
+ if(!D)return
+ pos=Math.max(0,Math.min(B.length-1,i))
+ if(pos===B.length-1)replay=false
+ if(replay)edge=pos
  hover=-1;$('tip').hidden=true;stop();render()}
 $('range').oninput=e=>go(+e.target.value)
 $('end').onclick=()=>go(B.length-1)
@@ -55,18 +92,31 @@ $('step').onclick=()=>go(pos+1)
 $('play').onclick=()=>{
  if(!D||timer)return stop()
  if(pos===B.length-1)pos=startTime===null?0:Math.max(0,B.findIndex(r=>r[0]>=startTime))
- replay=true;edge=pos;txt('play','Ⅱ Пауза');render()
+ replay=true;edge=pos;hover=-1;$('tip').hidden=true;txt('play','Ⅱ Пауза');render()
  timer=setInterval(()=>{if(pos<B.length-1)pos++;edge=pos;if(pos===B.length-1){replay=false;stop()}render()},800)
 }
 $('reset').onclick=()=>{startTime=null;count=110;go(B.length-1)}
 $('plus').onclick=()=>{count=Math.max(20,Math.min(count,B.length)-25);render()}
 $('minus').onclick=()=>{count=Math.min(300,count+25);render()}
 Array.from($('tabs').children).forEach((b,i)=>b.onclick=()=>{tab=i;logs()})
+function missingReason(r){
+ const message={
+  LOW_LIQUIDITY:'В окне из '+D.length+' свечей больше половины без объёма. Модель пропускает такое окно.',
+  WARMUP:'Идёт накопление истории. Для прогноза нужно '+D.length+' полных свечей подряд.',
+  GAP:'В истории есть разрыв. После него нужно '+D.length+' полных свечей подряд.',
+  UNAVAILABLE:'Для этой свечи прогноз недоступен.',
+  STALE:'Окно пришло слишком поздно.',
+  NOT_READY:'Данные для прогноза ещё не готовы.',
+  INVALID_FEATURES:'В окне есть некорректные данные.'
+ }[D.reasons?.[r[0]]]
+ if(typeof message==='string')return message
+ return ['record','live'].includes(D.src)?'Для этой свечи нет сохранённого ответа. Выберите метку на графике.':'Для расчёта нужно '+D.length+' полных свечей подряд. Проверьте пропуски или выберите меньший интервал.'
+}
 function explain(r){
  const x=r[6], one=tf==='1m'
  txt('stamp',hour(r[0]+D.step))
  $('rules').textContent='Изменение за 5 свечей описывает прошлое. Продолжение движения предполагается, если направление совпадает с этим изменением и его оценка выше нейтральной. Полоса показывает оценку выбранного класса. '+(one?'Пороги для разворота и направления — '+D.thresholds.slice(0,2).map(pct).join(' и ')+'. Для сигнала оценка по стороне разворота должна достигнуть '+pct(D.thresholds[2])+' и превысить противоположную. Поэтому класс ожидания может иметь больший вес.':'Для каждого прогноза показан класс с наибольшей оценкой.')
- if(!x){$('result').innerHTML='<div class="call"><b>Нет прогноза</b><p>'+(['record','live'].includes(D.src)?'Для этой свечи нет сохранённого ответа. Выберите метку на графике.':'Для расчёта нужны полные свечи подряд. Требуется '+D.length+'. Проверьте пропуски или выберите меньший интервал.')+'</p></div>';return}
+ if(!x){$('result').innerHTML='<div class="call"><b>Нет прогноза</b><p>'+missingReason(r)+'</p></div>';return}
  const [a,b,c,p,q,d,reason]=x
  // Compare completed closes only. The five-bar change is context, not a model output.
  const prev=B[pos-5]
@@ -93,7 +143,8 @@ function explain(r){
  if(d)row('3. Решение',c,d,['Продажа','Ожидание','Покупка'],c?'Модель дала сигнал на '+(c>0?'покупку.':'продажу.'):action)
  else html+='<p class="muted">Баланс рассчитан по разворотам. Третья модель работает на 1м.</p>'
  const plan=sizing(x,$('portion').value)
- if(plan&&!plan.allowed)html+='<p style="margin-top:10px"><b>Сделка пропущена.</b> Для входа нужна оценка выше '+$('cutoff').value+'%.</p>'
+ if(plan&&D.rank)html+='<p style="margin-top:8px">Оценка '+pct(plan.score)+' · ранг '+pct(plan.rank)+' среди '+D.rank.n+' сигналов.</p>'
+ if(plan&&!plan.allowed)html+='<p style="margin-top:10px"><b>Сделка пропущена.</b> Для входа нужен показатель выше '+$('cutoff').value+'%.</p>'
  else if(plan)html+='<p style="margin-top:10px"><b>Доля по сигналу · '+pct(plan.part)+'</b> '+(plan.side>0?'свободных денег':'оставшихся монет')+'</p>'
  $('result').innerHTML=html
 }
@@ -120,16 +171,30 @@ function refreshStrategy(){
  if(D){wallet();logs();explain(B[pos])}
 }
 $('portion').onchange=refreshStrategy
+$('basis').onchange=()=>{sweep=null;preview=null;refreshStrategy()}
+function useRank(){return !!D?.rank&&$('basis').value==='rank'}
+function relativeRank(score){
+ if(!D?.rank)return null
+ const cut=D.rank.cut
+ let lo=0,hi=cut.length
+ while(lo<hi){
+  const mid=(lo+hi)>>1
+  if(cut[mid]<score)lo=mid+1
+  else hi=mid
+ }
+ return lo/100
+}
 $('cutoff').oninput=refreshStrategy
 $('defaultCutoff').onclick=()=>{$('cutoff').value='60';refreshStrategy()}
 function sizing(x,mode,limit=+$('cutoff').value){
  const signal=x?.[tf==='1m'?2:0]
  if(!signal)return null
  const score=x[tf==='1m'?5:3][signal+1]
- return {side:signal,score,allowed:score>limit/100,part:mode==='auto'?score:Number(mode)}
+ const rank=relativeRank(score),value=useRank()?rank:score
+ return {side:signal,score,rank,value,allowed:value>limit/100,part:mode==='auto'?score:Number(mode)}
 }
 function describe(o){
- return date(o.time)+' · '+side(o.side)+' · оценка '+pct(o.score)+(o.allowed?' · доля '+pct(o.part):'')+' · '+o.msg
+ return date(o.time)+' · '+side(o.side)+' · оценка '+pct(o.score)+(o.rank===null?'':' · ранг '+pct(o.rank))+(o.allowed?' · доля '+pct(o.part):'')+' · '+o.msg
 }
 function simulate(bars,first,last,mode='auto',limit=+$('cutoff').value,summary=false){
  const base=bars[first][4]
@@ -139,7 +204,9 @@ function simulate(bars,first,last,mode='auto',limit=+$('cutoff').value,summary=f
   const [t,,,,raw,volume,x]=bars[i]
   const price=raw/base
   for(const order of orders.get(t)||[]){
-   if(!volume||tf==='1m'&&(!x||x[6]==='LATE')){order.msg='Нет свежего окна с объёмом';continue}
+   if(!volume){order.msg='На свече исполнения нет объёма';continue}
+   if(tf==='1m'&&!x){order.msg='Нет прогноза на свече исполнения. '+missingReason(bars[i]);continue}
+   if(tf==='1m'&&x[6]==='LATE'){order.msg='Окно исполнения опоздало более чем на две минуты';continue}
    if(order.side<0&&!units){order.msg='Все монеты уже проданы';continue}
    if(order.side>0&&!cash){order.msg='Нет денег для покупки';continue}
    const part=order.part
@@ -155,7 +222,7 @@ function simulate(bars,first,last,mode='auto',limit=+$('cutoff').value,summary=f
   if(summary&&!signal.allowed)continue
   const order={...signal,index:i,time:t+D.step,msg:target>bars[last][0]?'Исполнение за пределами периода':'Пропуск данных'}
   if(!summary)events.push(order)
-  if(!order.allowed){order.msg="Пропуск · оценка не выше "+limit+"%";continue}
+  if(!order.allowed){order.msg="Пропуск · показатель не выше "+limit+"%";continue}
   if(!orders.has(target))orders.set(target,[])
   orders.get(target).push(order)
  }
@@ -171,7 +238,7 @@ function profitCurve(first,last,mode){
   const changes=new Set([0])
   for(let i=first;i<=last;i++){
    const signal=sizing(B[i][6],mode,0)
-   if(signal)changes.add(Math.ceil(signal.score*100))
+   if(signal)changes.add(Math.ceil(Number((signal.value*100).toFixed(10))))
   }
   let previous
   const values=Array.from({length:101},(_,limit)=>{
@@ -242,6 +309,14 @@ function wallet(){
  txt('breakdown','Покупок '+buys+' · Продаж '+(filled-buys))
  if($('portion').value==='auto')$('strategy').textContent+=' Доля сделки равна оценке сигнала.'
  const blocked=events.filter(o=>!o.allowed).length
+ const allFiltered=events.length>0&&blocked===events.length
+ const maxScore=events.reduce((max,e)=>Math.max(max,e.value),0)
+ txt('profitTitle',useRank()?'Изменение капитала по рангу сигнала':'Изменение капитала по порогу оценки')
+ $('rankNote').hidden=!D.rank
+ if(D.rank)txt('rankNote',useRank()?'Ранг сравнивает оценку с '+D.rank.n+' сигналами от '+D.rank.date+' с шагом в один процентиль. Ранг 80% означает, что около 80% опорных оценок ниже. Это не вероятность успеха. Доля «По уверенности» использует исходную оценку.':'Фильтр сравнивает порог с оценкой совпадения разворота и направления. Для сравнения по силе выберите «Порог по рангу».')
+ const pending=events.length-blocked-filled
+ txt('skipSummary',allFiltered?'Все сигналы ниже порога или равны ему. Максимум за период '+pct(maxScore)+', порог выше '+$('cutoff').value+'%.':pending?'Без исполнения после фильтра — '+pending+'. Подробности ниже в «Как считали».':!events.length?'В выбранном периоде нет сигналов.':'')
+ $('skipSummary').hidden=!$('skipSummary').textContent
  txt('blocked','По порогу пропущено '+blocked)
  txt('balance','Цена в расчёте 1 → '+fmt(rate,5)+'. Без сделок капитал составил бы '+fmt(START*(1+rate),4)+'. '+(!filled?'Сделок нет. Изменение капитала зависит только от цены монет.':'Комиссии учтены.'))
  $('ledger').replaceChildren(...events.map(o=>{
@@ -271,12 +346,14 @@ function logs(){
   return
  }
  let rows=[],trade
- for(let i=0;i<=(tab?pos:B.length-1);i++){
+ // All journals use the same selected period. During replay the cursor is its right edge.
+ for(let i=+$('begin').value;i<=pos;i++){
  const [t,,,,price,v,x]=B[i]
  if(tab&&trade&&t>=trade.target){
  if(t!==trade.target||!x||!v||x[6]==='LATE'){trade.msg='Пропуск данных · '+(trade.entry?'выход':'вход')+' не подтверждён';trade=null}
  else if(!trade.entry){trade.entry=price;trade.target+=600000;trade.msg='Вход '+hour(t+D.step)+' по '+fmt(price)+' · позиция открыта'}
  else{trade.msg=trade.msg.split(' ·')[0]+' → выход '+hour(t+D.step)+' по '+fmt(price);trade=null}
+ continue
  }
  if(!x)continue
  const a=tf==='1m'?x[2]:x[0]
@@ -285,7 +362,7 @@ function logs(){
  if(tab){trade=item;trade.target=(Math.floor(x[7]/60000)+1)*60000;trade.msg='Ожидается вход'}
  rows.push(item)
  }
- txt('hint',tab?'Отдельная стратегия · выход через 10 минут':'Вся запись · нажмите строку для разбора')
+ txt('hint',tab?'Выбранный период · отдельная стратегия выхода':'Сигналы за период до фильтра · нажмите для разбора')
  $('logs').replaceChildren(...rows.reverse().map(o=>{
  const b=document.createElement('button');b.className='row '+(pos===o.i?'sel':'')
  b.innerHTML='<time>'+date(o.t)+'</time><b class="'+color(o.a)+'">'+(o.a>0?'▲ ':'▼ ')+(tf==='1m'?side(o.a):'Разворот')+'</b><span>'+o.msg+'</span><span class="push muted">Разобрать →</span>'
@@ -304,6 +381,15 @@ function render(){
  txt('price',fmt(r[4]));txt('change',(delta>0?'+':'')+pct(delta));$('change').className=color(delta)
  txt('clock',date(r[0]+D.step));$('range').value=pos
  txt('status',({record:'Запись API',archive:'Осенний архив · ретроспектива',demo:'Синтетический ряд',csv:'Локальный CSV',live:Date.now()-r[0]-D.step>120000?'API · данные устарели':timer||pos!==B.length-1?'API · повтор':'API · автообновление'})[D.src]+'  /  '+date(r[0]+D.step,true)+' МСК')
+ const opinion=$('secondOpinion'), shadow=r[6]?.[8]
+ if(opinion){
+   opinion.hidden=!shadow
+   const words={TURN_UP:'вверх',TURN_DOWN:'вниз',NO_TURN:'нет разворота'}
+   opinion.textContent=!shadow?'':shadow.status!=='OK'?'Сравнение V2 недоступно':
+    'Разворот · V1 — '+['вниз','нет разворота','вверх'][r[6][0]+1]+
+    ' · V2 — '+words[shadow.predicted_turn_event]+' · Объединение — '+words[shadow.unionEvent]+
+    (shadow.opposite?' · Противоположные знаки':'')+' · Действие определяют V1 и Decision.'
+ }
  $('minus').disabled=count>=B.length
  $('plus').disabled=Math.min(count,B.length)<=20
  $('reset').disabled=startTime===null&&count===110&&pos===B.length-1
@@ -361,14 +447,26 @@ chart.onpointerleave=()=>{hover=-1;tip.hidden=true;draw()}
 chart.onclick=e=>{const i=from+Math.floor((e.clientX-chart.getBoundingClientRect().left)/dx);if(i<=edge)go(i)}
 chart.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();go(pos+(e.key==='ArrowRight'?1:-1))}}
 new ResizeObserver(draw).observe(chart)
-setInterval(()=>{if(D?.src==='live'&&!busy&&!timer&&pos===B.length-1)load('live',D.symbol,tf,true)},35000)
+setInterval(()=>{
+ if(!busy&&!timer&&!document.hidden&&Date.now()>=nextLive&&(waitingLive||D?.src==='live'&&pos===B.length-1)){
+   nextLive=Date.now()+60000
+   load('live',D?.src==='live'?D.symbol:'','1m',true)
+ }
+},1000)
 async function openPeriod(){
  if(offlineData)return load("demo","DEMO","5m")
  const query=new URLSearchParams(location.search)
  const interval=query.get('tf')
- if(query.get('src')!=='archive'||!times.includes(interval))return load()
- await load('archive',query.get('s'),interval)
- if(!D||D.symbol!==query.get('s'))return
+ const source=query.get('src')
+ if(source==='live'){
+  await load('live',query.get('s')||'','1m')
+  return
+ }
+ if(!['archive','record','demo'].includes(source)||!times.includes(interval)||source==='record'&&interval!=='1m')return load()
+ await load(source,query.get('s'),interval)
+ if(!D){await load();if(D)notice('Выбранный источник недоступен. Открыты данные по умолчанию.');return}
+ if(query.has('s')&&D.symbol!==query.get('s')){notice('Выбранный инструмент недоступен. Открыт '+D.symbol+'.');return}
+ if(!query.has('from')||!query.has('to'))return
  const i=B.findIndex(r=>r[0]+D.step===Number(query.get('from')))
  const j=B.findIndex(r=>r[0]+D.step===Number(query.get('to')))
  if(i>=0&&j>=i){startTime=B[i][0];go(j)}
